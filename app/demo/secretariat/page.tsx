@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { Bot, CalendarCheck, Clock, Headphones, Moon, Phone, PhoneCall, PhoneIncoming, Play, Send, Square, User, Volume2, VolumeX, MessageCircle } from "lucide-react";
+import { Bot, CalendarCheck, Clock, Headphones, Mic, Moon, Phone, PhoneCall, PhoneIncoming, PhoneOff, Play, RotateCcw, Send, Square, User, Volume2, VolumeX, MessageCircle } from "lucide-react";
 import { PageTitle } from "@/components/demo/shell";
 import { WithDemo } from "@/components/demo/bits";
 import { Badge, Button, Card, CardHeader, Input, Kpi, Modal, Tabs } from "@/components/ui";
@@ -18,8 +18,8 @@ export default function SecretariatPage() {
 }
 
 /* ---------------- Synthèse vocale (navigateur) ---------------- */
-function useVoice() {
-  const [on, setOn] = useState(false);
+function useVoice(initial = false) {
+  const [on, setOn] = useState(initial);
   const voices = useRef<SpeechSynthesisVoice[]>([]);
   useEffect(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -39,8 +39,17 @@ function useVoice() {
       u.voice = (who === "ia" ? female ?? v[0] : male ?? v[1] ?? v[0]) ?? null;
       u.rate = who === "ia" ? 1.06 : 1.1;
       u.pitch = who === "ia" ? 1.05 : 0.9;
-      u.onend = () => resolve();
-      u.onerror = () => resolve();
+      // Certains navigateurs n'émettent jamais « onend » : on libère quand même la suite après un délai.
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(guard);
+        resolve();
+      };
+      const guard = setTimeout(finish, 1500 + text.length * 75);
+      u.onend = finish;
+      u.onerror = finish;
       window.speechSynthesis.speak(u);
     });
   }
@@ -306,47 +315,203 @@ function Simulator({ d }: { d: DemoData }) {
   );
 }
 
+/* ---------------- Reconnaissance vocale (navigateur) ---------------- */
+type RecResult = ArrayLike<{ transcript: string }> & { isFinal: boolean };
+type Recognition = {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  maxAlternatives: number;
+  start(): void;
+  abort(): void;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<RecResult> }) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+};
+type RecognitionCtor = new () => Recognition;
+
+function getRecognition(): RecognitionCtor | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
 /* ---------------- Essayez vous-même ---------------- */
+const GREETING = "Cabinet Dentaire des Brotteaux, bonjour ! Je suis l'assistante du cabinet. Comment puis-je vous aider ?";
+
 function TryIt() {
-  const [turns, setTurns] = useState<CallTurn[]>([{ who: "ia", text: "Cabinet Dentaire des Brotteaux, bonjour ! Je suis l'assistante du cabinet. Comment puis-je vous aider ?" }]);
-  const [state, setState] = useState<BotState>({ step: "start" });
+  const voice = useVoice(true);
+  const [turns, setTurns] = useState<CallTurn[]>([{ who: "ia", text: GREETING }]);
+  const [step, setStep] = useState<BotState["step"]>("start");
   const [text, setText] = useState("");
   const [typing, setTyping] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [inCall, setInCall] = useState(false);
+  const [micNote, setMicNote] = useState<string | null>(null);
+  const [canListen] = useState(() => !!getRecognition());
+  // Refs : les rappels de la reconnaissance vocale arrivent après coup, ils lisent l'état à jour ici.
+  const turnsRef = useRef<CallTurn[]>(turns);
+  const stateRef = useRef<BotState>({ step: "start" });
+  const busy = useRef(false);
+  const inCallRef = useRef(false);
+  const recRef = useRef<Recognition | null>(null);
   const box = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     box.current?.scrollTo({ top: box.current.scrollHeight, behavior: "smooth" });
-  }, [turns, typing]);
+  }, [turns, typing, text]);
+
+  useEffect(
+    () => () => {
+      inCallRef.current = false;
+      recRef.current?.abort();
+    },
+    [],
+  );
+
+  function push(t: CallTurn) {
+    turnsRef.current = [...turnsRef.current, t];
+    setTurns(turnsRef.current);
+  }
+
+  function endCall() {
+    inCallRef.current = false;
+    setInCall(false);
+    recRef.current?.abort();
+    recRef.current = null;
+    setListening(false);
+    voice.stop();
+  }
+
+  function listen() {
+    const Ctor = getRecognition();
+    if (!Ctor || busy.current) return;
+    recRef.current?.abort();
+    const rec = new Ctor();
+    rec.lang = "fr-FR";
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
+    let final = "";
+    let failed = false;
+    rec.onresult = (e) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) final += r[0].transcript;
+        else interim += r[0].transcript;
+      }
+      setText((final + " " + interim).trim());
+    };
+    rec.onerror = (e) => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        failed = true;
+        setMicNote("Le micro est bloqué : autorisez-le dans le navigateur (icône à gauche de l'adresse), puis réessayez.");
+      } else if (e.error === "audio-capture") {
+        failed = true;
+        setMicNote("Aucun micro détecté sur cet appareil.");
+      } else if (e.error === "network") {
+        failed = true;
+        setMicNote("La reconnaissance vocale a besoin d'Internet. Vérifiez la connexion.");
+      }
+    };
+    rec.onend = () => {
+      recRef.current = null;
+      setListening(false);
+      const said = final.trim();
+      if (said) send(said);
+      else {
+        if (!failed && inCallRef.current) setMicNote("Je n'ai rien entendu. Appuyez sur « Appeler » pour reprendre.");
+        endCall();
+      }
+    };
+    recRef.current = rec;
+    setMicNote(null);
+    setText("");
+    try {
+      rec.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+    }
+  }
+
+  async function startCall() {
+    setMicNote(null);
+    inCallRef.current = true;
+    setInCall(true);
+    if (stateRef.current.step === "done") reset();
+    if (turnsRef.current.length === 1) {
+      busy.current = true;
+      await voice.speak(GREETING, "ia");
+      busy.current = false;
+    }
+    if (inCallRef.current) listen();
+  }
+
+  function reset() {
+    turnsRef.current = [{ who: "ia", text: GREETING }];
+    setTurns(turnsRef.current);
+    stateRef.current = { step: "start" };
+    setStep("start");
+    setText("");
+  }
 
   function send(msg: string) {
-    if (!msg.trim() || typing) return;
-    setTurns((t) => [...t, { who: "patient", text: msg }]);
+    if (!msg.trim() || busy.current) return;
+    busy.current = true;
+    push({ who: "patient", text: msg });
     setText("");
     setTyping(true);
-    setTimeout(() => {
-      const d = getDemo();
-      const r = botReply(d, state, msg);
+    setTimeout(async () => {
+      const r = botReply(getDemo(), stateRef.current, msg);
       setTyping(false);
-      setTurns((t) => [...t, { who: "ia", text: r.reply }]);
-      setState(r.next);
+      push({ who: "ia", text: r.reply });
+      stateRef.current = r.next;
+      setStep(r.next.step);
       if (r.book) {
         const [firstName, ...rest] = r.book.name.split(/\s+/);
         const patient = findOrCreatePatient({ firstName: firstName || "Patient", lastName: rest.join(" ") || "Démo", phone: "", email: "" }, "telephone_ia");
-        const duration = r.book.urgent ? 30 : 30;
-        addAppointment({ patientId: patient.id, practitionerId: "p1", start: r.book.start, duration, motif: r.book.motif, status: "confirme", source: "telephone_ia" }, "Secrétariat IA");
-        addCall({ at: new Date().toISOString(), callerName: r.book.name, patientId: patient.id, phone: "—", durationSec: 90, outcome: r.book.urgent ? "urgence" : "rdv_pris", summary: `${r.book.name} : « ${r.book.motif} », RDV posé par l'assistante (essai en direct).`, transcript: [...turns, { who: "patient", text: msg }, { who: "ia", text: r.reply }], outOfHours: false });
+        addAppointment({ patientId: patient.id, practitionerId: "p1", start: r.book.start, duration: 30, motif: r.book.motif, status: "confirme", source: "telephone_ia" }, "Secrétariat IA");
+        addCall({ at: new Date().toISOString(), callerName: r.book.name, patientId: patient.id, phone: "—", durationSec: 90, outcome: r.book.urgent ? "urgence" : "rdv_pris", summary: `${r.book.name} : « ${r.book.motif} », RDV posé par l'assistante (essai en direct).`, transcript: turnsRef.current, outOfHours: false });
         toast.success("RDV ajouté dans l'agenda", { description: "Ouvrez l'agenda pour le voir." });
       }
-    }, 900);
+      await voice.speak(r.reply, "ia");
+      busy.current = false;
+      if (!inCallRef.current) return;
+      if (r.next.step === "done") endCall();
+      else listen();
+    }, 700);
   }
 
-  const suggestions = state.step === "propose" ? ["Le premier", "Plutôt le deuxième"] : state.step === "ask_name" ? ["Julie Moreau"] : ["J'ai très mal à une dent", "Je voudrais un détartrage", "Vous êtes ouverts le samedi ?", "C'est remboursé ?", "Je dois décaler mon RDV"];
+  const suggestions = step === "propose" ? ["Le premier", "Plutôt le deuxième"] : step === "ask_name" ? ["Julie Moreau"] : ["J'ai très mal à une dent", "Je voudrais un détartrage", "Vous êtes ouverts le samedi ?", "C'est remboursé ?", "Je dois décaler mon RDV"];
 
   return (
     <div className="flex min-h-[520px] flex-col bg-slate-50/60">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-white px-4 py-2.5">
+        {inCall ? (
+          <span className="flex items-center gap-2 text-xs font-semibold text-teal-800">
+            <span className="size-2 animate-pulse rounded-full bg-teal-500" />
+            {listening ? "À vous, l'assistante vous écoute…" : typing ? "L'assistante réfléchit…" : "L'assistante parle…"}
+          </span>
+        ) : (
+          <span className="text-xs text-ink-3">{canListen ? "Appuyez sur « Appeler » et parlez comme au téléphone, ou tapez votre message." : "Tapez votre message comme un patient."}</span>
+        )}
+        <div className="ml-auto flex gap-1.5">
+          <button onClick={() => voice.setOn(!voice.on)} className={cn("flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold", voice.on ? "border-teal-300 bg-teal-50 text-teal-800" : "border-line text-ink-2")}>
+            {voice.on ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />} Voix
+          </button>
+          <button onClick={() => { endCall(); reset(); }} className="flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-xs font-semibold text-ink-2 hover:text-ink">
+            <RotateCcw className="size-3.5" /> Nouvel appel
+          </button>
+        </div>
+      </div>
       <div ref={box} className="flex-1 overflow-y-auto p-5" style={{ maxHeight: 420 }}>
         <Transcript turns={turns} typing={typing ? "ia" : null} />
+        {listening && text && <p className="mt-3 text-right text-sm italic text-ink-3">« {text} »</p>}
       </div>
       <div className="border-t border-line bg-white p-3">
+        {micNote && <p className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">{micNote}</p>}
         <div className="scrollbar-none mb-2 flex gap-1.5 overflow-x-auto">
           {suggestions.map((s) => (
             <button key={s} onClick={() => send(s)} className="shrink-0 rounded-full border border-line px-3 py-1 text-xs font-semibold text-ink-2 hover:border-teal-300 hover:text-ink">
@@ -355,10 +520,22 @@ function TryIt() {
           ))}
         </div>
         <form onSubmit={(e) => { e.preventDefault(); send(text); }} className="flex gap-2">
-          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Parlez comme un patient…" />
-          <Button type="submit" icon={Send} aria-label="Envoyer" />
+          {canListen &&
+            (inCall ? (
+              <Button type="button" variant="danger" icon={PhoneOff} onClick={endCall}>
+                Raccrocher
+              </Button>
+            ) : (
+              <Button type="button" icon={Mic} onClick={startCall}>
+                Appeler
+              </Button>
+            ))}
+          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? "Parlez…" : "Parlez comme un patient…"} readOnly={listening} />
+          <Button type="submit" variant="secondary" icon={Send} aria-label="Envoyer" disabled={listening} />
         </form>
-        <p className="mt-2 text-[11px] text-ink-3">Démo à règles, hors connexion. En production, l&apos;assistante comprend le langage naturel au téléphone, avec votre voix et vos consignes.</p>
+        <p className="mt-2 text-[11px] text-ink-3">
+          Démo à règles : la voix passe par le navigateur (Chrome, Edge ou Safari). En production, l&apos;assistante répond sur votre numéro, comprend le langage naturel et suit vos consignes.
+        </p>
       </div>
     </div>
   );
