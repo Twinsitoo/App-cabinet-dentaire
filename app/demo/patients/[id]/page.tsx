@@ -76,7 +76,7 @@ function Patient({ d, id }: { d: DemoData; id: string }) {
         </div>
       </Card>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[1.2fr_1fr]">
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[1.2fr_1fr] [&>*]:min-w-0">
         <div className="space-y-6">
           <Card>
             <CardHeader title="Rendez-vous" subtitle={`${upcoming.length} à venir · ${past.length} passés`} icon={CalendarDays} />

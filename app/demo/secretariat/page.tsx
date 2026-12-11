@@ -69,7 +69,7 @@ function Secretariat({ d }: { d: DemoData }) {
         <Kpi label="Durée moyenne" value={`${Math.floor(avg / 60)} min ${String(avg % 60).padStart(2, "0")}`} icon={Clock} tone="amber" hint="attente : 0 seconde" />
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[1.25fr_1fr]">
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[1.25fr_1fr] [&>*]:min-w-0">
         <Card className="overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
             <div>

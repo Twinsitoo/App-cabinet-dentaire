@@ -78,7 +78,7 @@ function Dashboard({ d }: { d: DemoData }) {
         <Kpi label="Devis signés (30 j)" value={eur(signedSum)} icon={Euro} tone="violet" hint={`${signedMonth.length} signatures · lapins ${pct(noShow, 1)}`} />
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[1.35fr_1fr]">
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[1.35fr_1fr] [&>*]:min-w-0">
         <div className="space-y-6">
           {/* À valider */}
           <Card>

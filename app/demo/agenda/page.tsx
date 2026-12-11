@@ -77,7 +77,7 @@ function Agenda({ d }: { d: DemoData }) {
         }
       />
 
-      <div className="grid gap-6 2xl:grid-cols-[1fr_320px]">
+      <div className="grid grid-cols-1 gap-6 2xl:grid-cols-[1fr_320px] [&>*]:min-w-0">
         <Card className="overflow-hidden">
           <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
             <div className="flex items-center gap-1">

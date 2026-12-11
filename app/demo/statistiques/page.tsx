@@ -69,7 +69,7 @@ function Stats({ d }: { d: DemoData }) {
         <Kpi label="Taux d'occupation (30 j)" value={pct(occupancy)} icon={BarChart3} tone="violet" hint="fauteuils occupés / ouverts" />
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-2">
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-2 [&>*]:min-w-0">
         <Card className="xl:col-span-2">
           <CardHeader title="Appels décrochés par l'IA, par jour (14 derniers jours)" subtitle="Les appels hors horaires et pendant la pause déjeuner auraient sonné dans le vide." icon={PhoneCall} />
           <div className="h-72 p-4">

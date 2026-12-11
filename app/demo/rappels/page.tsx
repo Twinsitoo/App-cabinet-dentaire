@@ -43,7 +43,7 @@ function Rappels({ d }: { d: DemoData }) {
         <Kpi label="Créneaux repris" value={refilled} icon={RefreshCcw} tone="violet" hint="grâce à la liste d'attente" />
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_340px]">
+      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[1fr_340px] [&>*]:min-w-0">
         <Card>
           <div className="border-b border-line p-4">
             <Tabs
